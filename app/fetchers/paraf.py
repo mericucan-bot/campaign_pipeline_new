@@ -1,8 +1,53 @@
+import re
+
 import requests
 from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 
 from .generic import HEADERS, clean_text
+
+# Liste JSON'u yalnız başlık + görsel veriyor; description/teaserDescription
+# alanlarının 192'sinde de değeri None. Bu yüzden açıklama ve tarih DETAY
+# sayfasından okunur: koşullar <li> maddelerinde, ilk anlamlı madde kampanyanın
+# özeti ve geçerlilik tarihi de onun içinde geçiyor.
+# Açıklama dolunca normalize_item gerisini kendisi çıkarır: valid_to
+# (extract_deadline), reward_type/value (detect_reward), kategori ve özet.
+
+# Sayfadaki menü/yasal uyarı maddelerini ayıklamak için.
+_PARAF_COP = (
+    "çerez", "cookie", "kişisel veri", "aydınlatma metni", "tüm hakları saklıdır",
+    "copyright", "halk bankası a.ş. kampanya koşullarının tamamında",
+    "müşteri hizmetleri", "bize ulaşın",
+)
+
+
+def _paraf_detay(session, url):
+    """Detay sayfasından (açıklama, koşullar) döner; ulaşılamazsa (None, None)."""
+    try:
+        response = session.get(url, headers=HEADERS, timeout=(8, 25))
+        response.raise_for_status()
+    except requests.RequestException:
+        return None, None
+    response.encoding = "utf-8"
+    soup = BeautifulSoup(response.text, "html.parser")
+    for etiket in soup(["script", "style", "nav", "footer", "header"]):
+        etiket.decompose()
+
+    maddeler = []
+    for li in soup.find_all("li"):
+        metin = clean_text(li.get_text(" ", strip=True))
+        if not metin or len(metin) < 40:
+            continue
+        if any(cop in metin.casefold() for cop in _PARAF_COP):
+            continue
+        if metin not in maddeler:
+            maddeler.append(metin)
+
+    if not maddeler:
+        return None, None
+    # İlk madde kampanyanın kendisini (ve tarihini) anlatır; kalanı koşullar.
+    return maddeler[0], " ".join(maddeler[:12])[:4000]
+
 
 def fetch_paraf():
     url = "https://www.paraf.com.tr/content/parafcard/tr/kampanyalar/_jcr_content/root/responsivegrid/filter.filtercampaigns.all.json"
@@ -11,13 +56,19 @@ def fetch_paraf():
     data = res.json()
 
     items = []
+    session = requests.Session()
     for x in data:
         page_url = "https://www.paraf.com.tr" + x["url"] if x["url"].startswith("/") else x["url"]
         image_url = x.get("teaserImage")
+        aciklama = x.get("description") or x.get("teaserDescription")
+        kosullar = None
+        if not aciklama:
+            aciklama, kosullar = _paraf_detay(session, page_url)
         items.append({
             "external_id": x["url"],
             "title": x["title"],
-            "description": x.get("description"),
+            "description": aciklama,
+            "conditions": kosullar,
             "image_url": urljoin("https://www.paraf.com.tr", image_url) if image_url else None,
             "url": page_url,
         })
