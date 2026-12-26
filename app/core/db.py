@@ -394,6 +394,39 @@ def upsert_supabase(item):
     return "UPDATED"
 
 
+def kayitli_detaylar(bank):
+    """{external_id: (başlık, açıklama, koşullar)} — aktif ve açıklaması dolu kayıtlar.
+
+    Fetcher'lar daha önce okunmuş detay sayfalarını her turda yeniden
+    indirmesin diye kullanılır. Süresi dolup pasiflenenler dönmez; sitede hâlâ
+    listeleniyorlarsa (tarih uzatılmış olabilir) detayları yeniden okunur.
+    """
+    if USE_SUPABASE:
+        satirlar, adim = [], 1000
+        while True:
+            parca = (
+                supabase.table("campaigns")
+                .select("external_id, title, description, conditions")
+                .eq("bank", bank).eq("is_active", True).order("id")
+                .range(len(satirlar), len(satirlar) + adim - 1)
+                .execute()
+            ).data or []
+            satirlar += parca
+            if len(parca) < adim:
+                break
+    else:
+        init_local_db()
+        with get_connection() as conn:
+            satirlar = conn.execute(
+                "SELECT external_id, title, description, conditions FROM campaigns "
+                "WHERE bank = ? AND is_active = 1", (bank,)
+            ).fetchall()
+    return {
+        s["external_id"]: (s["title"], s["description"], s["conditions"])
+        for s in satirlar if s["description"]
+    }
+
+
 def mark_inactive(bank, active_external_ids):
     return mark_inactive_supabase(bank, active_external_ids) if USE_SUPABASE else mark_inactive_local(bank, active_external_ids)
 

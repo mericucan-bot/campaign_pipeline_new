@@ -1,9 +1,10 @@
-import re
+import time
 
 import requests
 from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 
+from ..core.db import kayitli_detaylar
 from .generic import HEADERS, clean_text
 
 # Liste JSON'u yalnız başlık + görsel veriyor; description/teaserDescription
@@ -12,6 +13,10 @@ from .generic import HEADERS, clean_text
 # özeti ve geçerlilik tarihi de onun içinde geçiyor.
 # Açıklama dolunca normalize_item gerisini kendisi çıkarır: valid_to
 # (extract_deadline), reward_type/value (detect_reward), kategori ve özet.
+
+# Detay sayfası yalnız yeni (ya da başlığı değişmiş) kampanyalar için, aralıklı
+# açılır: her turda ~190 sayfayı arka arkaya indirmek siteye gereksiz yük.
+DETAY_BEKLEME_SN = 1
 
 # Sayfadaki menü/yasal uyarı maddelerini ayıklamak için.
 _PARAF_COP = (
@@ -57,13 +62,19 @@ def fetch_paraf():
 
     items = []
     session = requests.Session()
+    kayitli = kayitli_detaylar("Paraf")
     for x in data:
         page_url = "https://www.paraf.com.tr" + x["url"] if x["url"].startswith("/") else x["url"]
         image_url = x.get("teaserImage")
         aciklama = x.get("description") or x.get("teaserDescription")
         kosullar = None
         if not aciklama:
-            aciklama, kosullar = _paraf_detay(session, page_url)
+            baslik, eski_aciklama, eski_kosullar = kayitli.get(x["url"], (None, None, None))
+            if eski_aciklama and baslik == x["title"]:
+                aciklama, kosullar = eski_aciklama, eski_kosullar
+            else:
+                time.sleep(DETAY_BEKLEME_SN)
+                aciklama, kosullar = _paraf_detay(session, page_url)
         items.append({
             "external_id": x["url"],
             "title": x["title"],
